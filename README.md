@@ -1,5 +1,3 @@
-<img src="icon.jpg" width="512" height="512" alt="HMUtilities Logo">
-
 # AbilitySystem
 AbilitySystem is a modular, extendable and editor-friendly ability framework for Unity.  
 It allows developers to quickly create ability data (ScriptableObjects), generate ability logic classes, and manage abilities at runtime through a dynamic pooling system.
@@ -9,23 +7,23 @@ This package provides a clean workflow for creating, executing, canceling, and m
 ## Features
 AbilitySystem offers the following capabilities:
 
-### ✔ Automatic Class Generation
+### Automatic Class Generation
 * Generate AbilityData classes (ScriptableObjects)
 * Generate corresponding Ability logic classes
 * Create ScriptableObject instances directly from the editor
 
-### ✔ Editor Window Tools
+### Editor Window Tools
 * “Ability Creator” editor window for creating abilities with one click
 * Debug-friendly logs to trace generation steps
 
-### ✔ Runtime Ability Manager
+### Runtime Ability Manager
 * Loads abilities from Resources automatically
 * Spawns, executes and cancels abilities at runtime
 * Built-in pooling system (Spawn/Release) for efficient reuse
 * Support for multiple simultaneous ability instances
 * Reflection-free ability logic during runtime except for initial discovery
 
-### ✔ Fully Testable Architecture
+### Fully Testable Architecture
 * Edit Mode tests for class & asset generation
 * Play Mode tests for runtime execution, pooling, and cancellation logic
 

@@ -1,4 +1,4 @@
-﻿## [1.0.0] - 2025-11-29
+﻿## [1.0.0] - 2026-01-29
 
 ### Added
 - **Ability Creator Editor Window**: Create abilities from `Tools → Ability Creator`
