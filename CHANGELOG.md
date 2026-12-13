@@ -1,4 +1,4 @@
-﻿## [Unreleased]
+﻿## [1.1.0] - 2026-12-13
 
 ### Added
 - **Claude Agent Skill** (`Skills~/unity-ability-system`): teaches AI assistants the ability workflow, naming and pooling rules, API and troubleshooting
