@@ -1,4 +1,4 @@
-﻿## [1.2.0] - Unreleased
+﻿## [1.2.0] - 2026-12-13
 
 ### Added
 - **AbilityContext**: caster, target, position, direction and payload for abilities; `Spawn`, `Execute` and `ExecuteAll` overloads that take a context
