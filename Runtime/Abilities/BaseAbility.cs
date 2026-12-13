@@ -1,18 +1,29 @@
 ﻿using AbilitySystem.Runtime.Data;
 using AbilitySystem.Runtime.Interfaces;
 using UnityEngine;
+using UnityEngine.Scripting;
 
 namespace AbilitySystem.Runtime.Abilities
 {
     /// <summary>
     /// Base class for all ability implementations.
-    /// Provides initialization, execution, and cancellation flow.
+    /// Provides initialization, execution, cancellation flow and the ability context.
     /// </summary>
     /// <typeparam name="TAbilityData">The data type associated with the ability.</typeparam>
-    public abstract class BaseAbility<TAbilityData> : IAbilityLogic<TAbilityData> where TAbilityData : AbilityData
+    [Preserve]
+    public abstract class BaseAbility<TAbilityData> : IAbilityLogic<TAbilityData>, IContextualAbility,
+        IAbilityInitializer where TAbilityData : AbilityData
     {
         #region Fields
         protected TAbilityData AbilityData;
+        #endregion
+        
+        #region Properities
+        /// <summary>
+        /// The current context (caster, target, aim...). Set before Initialize when spawned with a context,
+        /// updated by Execute calls that pass a context and reset when the ability is released.
+        /// </summary>
+        public AbilityContext Context { get; private set; }
         #endregion
 
         #region Core
@@ -39,6 +50,24 @@ namespace AbilitySystem.Runtime.Abilities
         #endregion
 
         #region Executes
+        /// <summary>
+        /// Replaces the current context and calls <see cref="OnContextChanged"/>.
+        /// </summary>
+        /// <param name="context">The new context.</param>
+        public void SetContext(in AbilityContext context)
+        {
+            Context = context;
+            
+            OnContextChanged();
+        }
+        
+        /// <summary>
+        /// Called after the context changes (including the reset on release).
+        /// </summary>
+        protected virtual void OnContextChanged()
+        {
+        }
+        void IAbilityInitializer.InitializeWithData(AbilityData abilityData) => Initialize((TAbilityData)abilityData);
         private static void LogMessage(string message) => Debug.Log(message);
         #endregion
     }

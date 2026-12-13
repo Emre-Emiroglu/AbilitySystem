@@ -1,15 +1,15 @@
 # AbilitySystem examples
 
-Complete, copy-ready examples. Each ability = `{Name}Data` + `{Name}Ability` + an asset in
-`Assets/Resources/AbilitySystem/` with `AbilityName = "{Name}"`.
+Complete, copy-ready examples (package 1.2.0+). Each ability = `{Name}Data` + `{Name}Ability` +
+an asset in `Assets/Resources/AbilitySystem/` with `AbilityName = "{Name}"`.
 
 ## Contents
-- [1. Projectile with cooldown (Fireball)](#1-projectile-with-cooldown-fireball)
-- [2. Timed buff with cleanup (SpeedBoost)](#2-timed-buff-with-cleanup-speedboost)
-- [3. Passing a caster / context](#3-passing-a-caster--context)
-- [4. Gameplay-side usage (input → ability)](#4-gameplay-side-usage-input--ability)
+- [1. Projectile with cooldown (Fireball) — uses Context](#1-projectile-with-cooldown-fireball--uses-context)
+- [2. Timed buff (SpeedBoost) — ITickableAbility](#2-timed-buff-speedboost--itickableability)
+- [3. Damage over time on a target (Burn)](#3-damage-over-time-on-a-target-burn)
+- [4. Gameplay-side usage (bootstrap + input)](#4-gameplay-side-usage-bootstrap--input)
 
-## 1. Projectile with cooldown (Fireball)
+## 1. Projectile with cooldown (Fireball) — uses Context
 
 `Assets/AbilitySystem/Runtime/Data/FireballData.cs`
 ```csharp
@@ -38,14 +38,15 @@ namespace AbilitySystem.Runtime.Data
 ```csharp
 using AbilitySystem.Runtime.Data;
 using UnityEngine;
+using UnityEngine.Scripting;
 
 namespace AbilitySystem.Runtime.Abilities
 {
+    [Preserve]
     public sealed class FireballAbility : BaseAbility<FireballData>
     {
         private float _nextReadyTime;
 
-        public Transform Origin { get; set; }      // set by caller after Spawn
         public bool IsReady => Time.time >= _nextReadyTime;
 
         public override void Initialize(FireballData abilityData)
@@ -54,147 +55,211 @@ namespace AbilitySystem.Runtime.Abilities
 
             // Pooled instances keep old state → reset everything per use.
             _nextReadyTime = 0f;
-            Origin = null;
         }
 
         public override void Execute()
         {
-            if (!IsReady || Origin == null || AbilityData.ProjectilePrefab == null)
+            if (!IsReady || !Context.HasCaster || AbilityData.ProjectilePrefab == null)
                 return;
 
             base.Execute();
 
+            Transform caster = Context.Caster.transform;
+
+            // Aim: explicit direction from the context, else the caster's forward.
+            Vector3 direction = Context.Direction != Vector3.zero ? Context.Direction.normalized : caster.forward;
+            Vector3 origin = Context.Position != Vector3.zero ? Context.Position : caster.position;
+
             GameObject projectile = Object.Instantiate(
-                AbilityData.ProjectilePrefab, Origin.position, Origin.rotation);
+                AbilityData.ProjectilePrefab, origin, Quaternion.LookRotation(direction));
 
             if (projectile.TryGetComponent(out Rigidbody body))
-                body.linearVelocity = Origin.forward * AbilityData.Speed;
+                body.linearVelocity = direction * AbilityData.Speed;
 
             _nextReadyTime = Time.time + AbilityData.Cooldown;
-        }
-
-        public override void Cancel()
-        {
-            base.Cancel();
-            Origin = null;
         }
     }
 }
 ```
 (`Rigidbody.linearVelocity` is the Unity 6 name; use `velocity` on older versions.)
 
-## 2. Timed buff with cleanup (SpeedBoost)
+Not tickable on purpose: it is a long-lived "slot" ability the player keeps and executes many
+times. `Position`/`Direction` default to zero, hence the fallbacks.
 
-Abilities are not MonoBehaviours, so they can't run coroutines themselves. Track time and
-let the caller tick it, or hand work to a MonoBehaviour. `Cancel` must undo the effect,
-because `Release`/`CancelAll` can happen mid-buff.
+## 2. Timed buff (SpeedBoost) — ITickableAbility
+
+The manager ticks it and **releases it automatically** when `IsFinished` becomes true, and
+`Cancel` undoes the effect — so the effect is removed whether the buff expires, is released
+manually or is cancelled with `CancelAll`.
 
 ```csharp
-// Data
-[CreateAssetMenu(fileName = "SpeedBoostData", menuName = "AbilitySystem/AbilityData/SpeedBoostData")]
-public sealed class SpeedBoostData : AbilityData
+using UnityEngine;
+
+namespace AbilitySystem.Runtime.Data
 {
-    [SerializeField] private float multiplier = 1.5f;
-    [SerializeField] private float duration = 3f;
-    public float Multiplier => multiplier;
-    public float Duration => duration;
+    [CreateAssetMenu(fileName = "SpeedBoostData", menuName = "AbilitySystem/AbilityData/SpeedBoostData")]
+    public sealed class SpeedBoostData : AbilityData
+    {
+        [SerializeField] private float multiplier = 1.5f;
+        [SerializeField] private float duration = 3f;
+        public float Multiplier => multiplier;
+        public float Duration => duration;
+    }
 }
+```
 
-// Logic
-public sealed class SpeedBoostAbility : BaseAbility<SpeedBoostData>
+```csharp
+using AbilitySystem.Runtime.Data;
+using AbilitySystem.Runtime.Interfaces;
+using UnityEngine.Scripting;
+
+namespace AbilitySystem.Runtime.Abilities
 {
-    private IMovable _target;          // the user's own interface
-    private float _endTime;
-    private bool _active;
+    [Preserve]
+    public sealed class SpeedBoostAbility : BaseAbility<SpeedBoostData>, ITickableAbility
+    {
+        private IMovable _target;      // the user's own component interface
+        private float _remaining;
+        private bool _executed;
+        private bool _applied;
 
-    public void SetTarget(IMovable target) => _target = target;
-    public bool IsFinished => _active && Time.time >= _endTime;
+        // Not finished before Execute; afterwards finished when the time is up
+        // (immediately if it could not be applied, so it never lingers in the active set).
+        public bool IsFinished => _executed && _remaining <= 0f;
 
-    public override void Initialize(SpeedBoostData abilityData)
+        public override void Initialize(SpeedBoostData abilityData)
+        {
+            base.Initialize(abilityData);
+            _remaining = 0f;
+            _executed = false;
+            _applied = false;
+            _target = null;
+        }
+
+        public override void Execute()
+        {
+            if (_executed)
+                return;
+
+            _executed = true;
+
+            if (!Context.HasCaster || !Context.Caster.TryGetComponent(out _target))
+                return;   // IsFinished is now true → auto-released on the next tick
+
+            base.Execute();
+            _target.SpeedMultiplier *= AbilityData.Multiplier;
+            _remaining = AbilityData.Duration;
+            _applied = true;
+        }
+
+        public void Tick(float deltaTime)
+        {
+            if (_applied)
+                _remaining -= deltaTime;
+        }
+
+        public override void Cancel()
+        {
+            base.Cancel();
+            if (_applied && _target != null)
+                _target.SpeedMultiplier /= AbilityData.Multiplier;
+            _applied = false;
+            _target = null;
+        }
+    }
+}
+```
+
+Usage — fire and forget:
+```csharp
+object boost = AbilityManager.Spawn("SpeedBoost", new AbilityContext(caster: gameObject));
+AbilityManager.Execute(boost);   // applies; TickAll counts down and auto-releases → Cancel() reverts
+```
+
+Note `IsFinished` checks `_executed`: a spawned but not yet executed boost is *not* finished, so
+it is not auto-released before `Execute`; a boost that could not be applied finishes at once. (`TryGetComponent` with an interface type works.)
+
+## 3. Damage over time on a target (Burn)
+
+Uses `Context.Target`, starts in `Initialize` (runs as soon as it is spawned) and stops early
+if the target is destroyed.
+
+```csharp
+[Preserve]
+public sealed class BurnAbility : BaseAbility<BurnData>, ITickableAbility
+{
+    private float _remaining;
+    private float _tickTimer;
+
+    public bool IsFinished => _remaining <= 0f || !Context.HasTarget;
+
+    public override void Initialize(BurnData abilityData)
     {
         base.Initialize(abilityData);
-        _target = null;
-        _active = false;
+        _remaining = AbilityData.Duration;
+        _tickTimer = 0f;
     }
 
-    public override void Execute()
+    public void Tick(float deltaTime)
     {
-        if (_target == null || _active) return;
-        base.Execute();
-        _target.SpeedMultiplier *= AbilityData.Multiplier;
-        _endTime = Time.time + AbilityData.Duration;
-        _active = true;
-    }
+        _remaining -= deltaTime;
+        _tickTimer += deltaTime;
 
-    public override void Cancel()
-    {
-        base.Cancel();
-        if (_active && _target != null)
-            _target.SpeedMultiplier /= AbilityData.Multiplier;
-        _active = false;
-        _target = null;
+        if (_tickTimer < AbilityData.Interval || !Context.HasTarget)
+            return;
+
+        _tickTimer -= AbilityData.Interval;
+        if (Context.Target.TryGetComponent(out IDamageable damageable))   // user's interface
+            damageable.TakeDamage(AbilityData.DamagePerTick, Context.Caster);
     }
 }
 ```
 
-Caller (MonoBehaviour) releases it when finished (the ability could also release itself at
-the end of its own `Execute`):
 ```csharp
-if (_boost is SpeedBoostAbility b && b.IsFinished)
-{
-    AbilityManager.Release(_boost);
-    _boost = null;
-}
+// e.g. when a fire projectile hits:
+AbilityManager.Spawn("Burn", new AbilityContext(caster: shooter, target: hitObject));
 ```
 
-## 3. Passing a caster / context
-
-`Spawn` only passes the data asset. To give an ability runtime context, expose a property or
-setter method and call it after `Spawn`:
+## 4. Gameplay-side usage (bootstrap + input)
 
 ```csharp
-object handle = AbilityManager.Spawn("Fireball");
-if (handle is FireballAbility fireball)
-    fireball.Origin = muzzle;
-AbilityManager.Execute(handle);
-```
-
-Typed access requires the caller to compile in the same assembly as the ability
-(`Assembly-CSharp` by default) — see the asmdef note in `api.md`.
-
-## 4. Gameplay-side usage (input → ability)
-
-```csharp
-using AbilitySystem.Runtime.Abilities;
+using AbilitySystem.Runtime.Data;
 using AbilitySystem.Runtime.Managers;
 using UnityEngine;
+
+// Once per game, on a persistent object.
+public sealed class GameBootstrap : MonoBehaviour
+{
+    private void Awake()
+    {
+        DontDestroyOnLoad(gameObject);
+        AbilityManager.InitializeManager();
+        gameObject.AddComponent<AbilityTicker>();   // or add it in the Inspector — only one!
+    }
+}
 
 public sealed class PlayerAbilities : MonoBehaviour
 {
     [SerializeField] private Transform muzzle;
     private object _fireball;
 
-    private void Awake()
-    {
-        // Prefer calling this once in a bootstrap; shown here for completeness.
-        AbilityManager.InitializeManager();
-    }
-
-    private void OnEnable()
-    {
-        _fireball = AbilityManager.Spawn("Fireball");
-        if (_fireball is FireballAbility f) f.Origin = muzzle;
-    }
+    private void OnEnable() =>
+        _fireball = AbilityManager.Spawn("Fireball", new AbilityContext(caster: gameObject));
 
     private void Update()
     {
         if (Input.GetKeyDown(KeyCode.Q))
-            AbilityManager.Execute(_fireball);   // cooldown handled inside the ability
+            AbilityManager.Execute(_fireball,
+                new AbilityContext(caster: gameObject).WithAim(muzzle.position, muzzle.forward));
+
+        if (Input.GetKeyDown(KeyCode.E))
+            AbilityManager.Execute(AbilityManager.Spawn("SpeedBoost", new AbilityContext(caster: gameObject)));
     }
 
     private void OnDisable()
     {
-        AbilityManager.Release(_fireball);      // Cancel() + back to pool, exactly once
+        if (AbilityManager.IsActive(_fireball))
+            AbilityManager.Release(_fireball);   // Cancel() + context reset + back to pool
         _fireball = null;
     }
 }

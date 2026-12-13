@@ -46,9 +46,11 @@ namespace AbilitySystem.Editor.Generators
 
             string content =
 $@"using AbilitySystem.Runtime.Data;
+using UnityEngine.Scripting;
 
 namespace AbilitySystem.Runtime.Abilities
 {{
+{Indent}[Preserve]
 {Indent}public sealed class {className} : BaseAbility<{dataName}>
 {Indent}{{
 {Indent}{Indent}public override void Initialize({dataName} abilityData)
