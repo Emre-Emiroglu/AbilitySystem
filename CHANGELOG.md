@@ -1,4 +1,12 @@
-﻿## [1.0.0] - 2026-01-29
+﻿## [Unreleased]
+
+### Added
+- **Claude Agent Skill** (`Skills~/unity-ability-system`): teaches AI assistants the ability workflow, naming and pooling rules, API and troubleshooting
+
+### Fixed
+- README: ability example now uses `BaseAbility<TAbilityData>`; fixed `CancelAll` typo
+
+## [1.0.0] - 2026-01-29
 
 ### Added
 - **Ability Creator Editor Window**: Create abilities from `Tools → Ability Creator`

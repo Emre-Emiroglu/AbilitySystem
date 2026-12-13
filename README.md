@@ -55,15 +55,22 @@ From this window you can:
 
 An example auto-generated ability class:
 
-```csharp using AbilitySystem.Runtime.Data;
-public sealed class FireballAbility : BaseAbility
+```csharp
+using AbilitySystem.Runtime.Data;
+
+namespace AbilitySystem.Runtime.Abilities
 {
-    public override void Execute()
+    public sealed class FireballAbility : BaseAbility<FireballData>
     {
-        base.Execute(); // Your fireball execute logic here 
+        public override void Execute()
+        {
+            base.Execute(); // Your fireball execute logic here
+        }
     }
 }
 ```
+
+> The names must match: `FireballAbility` + `FireballData` + an asset in `Resources/AbilitySystem/` whose **Ability Name** is `Fireball`.
 
 ### 3. Using AbilityManager at Runtime
 
@@ -105,8 +112,28 @@ AbilityManager.ExecuteAll("Fireball");
 #### Cancel all active abilities of a type
 
 ```csharp
-AbilityManager..CancelAll("Fireball");
+AbilityManager.CancelAll("Fireball");
 ```
+
+## Using with AI assistants (Claude Skill)
+
+The package ships an [Agent Skill](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview) in
+`Skills~/unity-ability-system/` that teaches AI coding assistants (Claude Code, Claude.ai, etc.) how to create
+abilities, wire up `AbilityManager`, respect the naming/pooling rules and troubleshoot common errors.
+(The `~` suffix makes Unity ignore the folder, so it adds nothing to your project build.)
+
+**Claude Code** – copy the folder into your Unity project's skills directory:
+
+```bash
+mkdir -p .claude/skills && cp -r Packages/com.emreemiroglu.abilitysystem/Skills~/unity-ability-system .claude/skills/
+```
+
+If the package was installed via git URL, it lives in `Library/PackageCache/com.emreemiroglu.abilitysystem@<hash>/` instead;
+or clone this repository and copy the folder from there. Use `~/.claude/skills/` to make it available in all projects.
+
+**Claude.ai / Claude Desktop** – zip the `unity-ability-system` folder and upload it under *Settings → Capabilities → Skills*.
+
+Then just ask, e.g. *"Add a Fireball ability with damage, speed and cooldown"*.
 
 ## Acknowledgments
 Special thanks to the Unity community for their invaluable resources and tools.

@@ -1,0 +1,28 @@
+using AbilitySystem.Runtime.Data;
+
+namespace AbilitySystem.Runtime.Abilities
+{
+    public sealed class __NAME__Ability : BaseAbility<__NAME__Data>
+    {
+        public override void Initialize(__NAME__Data abilityData)
+        {
+            base.Initialize(abilityData);
+
+            // TODO: __NAME__Ability initialize logic here
+        }
+
+        public override void Execute()
+        {
+            base.Execute();
+
+            // TODO: __NAME__Ability execute logic here
+        }
+
+        public override void Cancel()
+        {
+            base.Cancel();
+
+            // TODO: __NAME__Ability cancel logic here
+        }
+    }
+}

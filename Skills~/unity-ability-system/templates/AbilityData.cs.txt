@@ -1,0 +1,9 @@
+using UnityEngine;
+
+namespace AbilitySystem.Runtime.Data
+{
+    [CreateAssetMenu(fileName = "__NAME__Data", menuName = "AbilitySystem/AbilityData/__NAME__Data")]
+    public sealed class __NAME__Data : AbilityData
+    {
+    }
+}
