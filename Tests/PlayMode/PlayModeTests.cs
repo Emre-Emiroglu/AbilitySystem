@@ -1,4 +1,5 @@
-﻿using AbilitySystem.Runtime.Data;
+﻿using System.Text.RegularExpressions;
+using AbilitySystem.Runtime.Data;
 using AbilitySystem.Runtime.Managers;
 using NUnit.Framework;
 using UnityEngine;
@@ -73,6 +74,45 @@ namespace AbilitySystem.Tests.PlayMode
             LogAssert.Expect(LogType.Log, $"Ability: {TestAbility} Executed");
 
             AbilityManager.ExecuteAll(TestAbility);
+        }
+        [Test]
+        public void Release_Twice_IsIgnored_AndDoesNotDuplicatePool()
+        {
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            AbilityManager.Release(instance);
+
+            LogAssert.Expect(LogType.Warning, new Regex("inactive"));
+
+            AbilityManager.Release(instance);
+
+            object first = AbilityManager.Spawn(TestAbility);
+            object second = AbilityManager.Spawn(TestAbility);
+
+            Assert.AreSame(instance, first, "Released instance should be reused.");
+            Assert.AreNotSame(first, second, "Pool must not contain the same instance twice.");
+        }
+        [Test]
+        public void Execute_AfterRelease_IsIgnored()
+        {
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            AbilityManager.Release(instance);
+
+            LogAssert.Expect(LogType.Warning, new Regex("inactive"));
+
+            AbilityManager.Execute(instance);
+        }
+        [Test]
+        public void Release_AfterCancelAll_IsIgnored()
+        {
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            AbilityManager.CancelAll(TestAbility);
+
+            LogAssert.Expect(LogType.Warning, new Regex("inactive"));
+
+            AbilityManager.Release(instance);
         }
         #endregion
     }
