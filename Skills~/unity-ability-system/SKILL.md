@@ -23,8 +23,9 @@ number-one source of bugs.
 1. **Naming:** logic class must be named exactly `{Name}Ability`, data class `{Name}Data`,
    and the asset's `AbilityName` field must be exactly `{Name}` (case-sensitive, no spaces).
    The manager looks up `abilityName + "Ability"` by simple type name across all loaded
-   assemblies and takes the first match, so `{Name}Ability` must be unique project-wide
-   (no other class anywhere with that simple name, in any namespace).
+   assemblies, keeping only non-abstract classes with a public parameterless constructor that
+   implement `IAbilityLogic<{Name}Data>`. Unrelated classes with the same name are ignored,
+   but two *ability* classes for the same data (e.g. in different namespaces) are an error.
 2. **Asset location:** the `.asset` must be inside a `Resources/AbilitySystem/` folder
    (loaded via `Resources.LoadAll<AbilityData>("AbilitySystem")`). Assets with an empty
    `AbilityName` are ignored. The asset *file* name does not matter; `AbilityName` does.
@@ -35,10 +36,7 @@ number-one source of bugs.
    parameterless constructor (created with `Activator.CreateInstance`). For scene access,
    put references in the data asset (prefabs, etc.) or pass context through your own
    static/service layer.
-5. **Do not add extra public methods named `Initialize`, `Execute` or `Cancel`** (overloads)
-   on an ability class: the manager calls them via `GetMethod(name)`, and overloads cause
-   `AmbiguousMatchException`. Use differently-named helpers.
-6. **Always call `base.Initialize(abilityData)`** in an `Initialize` override — it is what
+5. **Always call `base.Initialize(abilityData)`** in an `Initialize` override — it is what
    sets the protected `AbilityData` field. Calling `base.Execute()` / `base.Cancel()` is
    optional (they only `Debug.Log`), but keep them unless the user wants quieter logs;
    PlayMode tests assert on those log lines.
@@ -117,13 +115,15 @@ Spawn ──► Initialize(data) ──► [active] ──► Execute() (0..n ti
   so reset all per-use state (timers, targets, counters, spawned GameObjects) in
   `Initialize` and/or clean up in `Cancel`.
 - `Cancel` runs on every release, even if `Execute` never ran — make it safe to call anytime.
-- Release each handle **exactly once** and stop using it afterwards. Releasing twice
-  pushes the same object into the pool twice and two later `Spawn`s will share it.
-- Inside `Execute`, never `Release`/`Spawn`/`CancelAll` the *same ability name*: if the call
-  came from `ExecuteAll`, modifying the active set throws `InvalidOperationException`.
-  Defer such work (flag + release later, or a coroutine/next frame).
-- `Spawn` / `Release` / `Execute` are reflection-based and `Spawn` returns `object`;
-  keep the handle you got from `Spawn` and pass it back.
+- After `Release` (or `CancelAll`) the handle is **inactive**: drop it (`handle = null`).
+  The manager ignores a second `Release` or an `Execute` on an inactive handle with a
+  warning (`... inactive (already released) instance ...`), so such a warning means a
+  stale handle is being reused — fix the caller.
+- An ability may `Release` itself or `Spawn`/`CancelAll` other instances inside `Execute`,
+  even during `ExecuteAll` (it iterates a snapshot; instances released mid-loop are skipped,
+  ones spawned mid-loop are not executed this time).
+- `Spawn` returns `object` (the instance also implements `IAbility`); keep the handle you got
+  from `Spawn` and pass it back. Only instances created by `Spawn` can be executed/released.
 
 ## Troubleshooting
 
@@ -131,12 +131,13 @@ Spawn ──► Initialize(data) ──► [active] ──► Execute() (0..n ti
 |---|---|
 | `No AbilityData found for X` | `InitializeManager()` not called, asset not under `Resources/AbilitySystem/`, or asset's `AbilityName` ≠ `X` (check spelling/case). |
 | `No Ability class found for X` | No class named exactly `XAbility`, or project has compile errors. |
+| `Found … for X, but it must be …` | A class `XAbility` exists but is abstract, has no public parameterless constructor, or doesn't derive `BaseAbility<XData>`. |
+| `Multiple Ability classes match X` | Two ability classes named `XAbility` for the same data (different namespaces); rename/remove one. |
+| `Duplicate AbilityName 'X'` | Two assets share the same `AbilityName`; only one is used. |
+| `… inactive (already released) instance …` | `Release`/`Execute` on a handle that was already released or cancelled; null the handle after releasing. |
 | `Loaded 0 AbilityData assets.` | Folder wrong (`Resources/AbilitySystem/`), or `AbilityName` empty on all assets. |
-| `Tried to release unknown ability → X` | Released an object that isn't an ability, or class name doesn't end with `Ability`. |
+| `Tried to release/execute unknown ability → X` | The object wasn't created by `AbilityManager.Spawn` (or `InitializeManager` ran again after spawning, which forgets old instances). |
 | `Spawn` returns `null` | See the two errors above; always null-check the handle. |
-| Wrong class gets spawned | Another type somewhere has the same simple name `{Name}Ability`; rename one. |
-| `AmbiguousMatchException` | Overloaded `Initialize`/`Execute`/`Cancel` on the ability (rule 5). |
-| `InvalidOperationException: Collection was modified` | Released/spawned the same ability inside `Execute` during `ExecuteAll`. |
 | Stale values on a reused ability | Per-use state not reset in `Initialize` (pooling). |
 | `NullReferenceException` on `AbilityData` | `Initialize` override doesn't call `base.Initialize`. |
 

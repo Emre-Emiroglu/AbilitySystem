@@ -21,7 +21,8 @@ AbilitySystem offers the following capabilities:
 * Spawns, executes and cancels abilities at runtime
 * Built-in pooling system (Spawn/Release) for efficient reuse
 * Support for multiple simultaneous ability instances
-* Reflection-free ability logic during runtime except for initial discovery
+* Execute/Cancel are called through the `IAbility` interface; reflection is only used for type discovery (cached) and `Initialize`
+* Safe pooling: double `Release`, `Execute` on released instances and spawning/releasing inside `ExecuteAll` are handled without corrupting the pool
 
 ### Fully Testable Architecture
 * Edit Mode tests for class & asset generation
@@ -114,6 +115,15 @@ AbilityManager.ExecuteAll("Fireball");
 ```csharp
 AbilityManager.CancelAll("Fireball");
 ```
+
+#### Pooling rules
+
+* `Spawn` calls `Initialize` again on reused instances — reset per-use state there.
+* `Release` / `CancelAll` call `Cancel` and make the instance **inactive**. Releasing it again or executing it afterwards
+  is ignored with a warning, so set your handle to `null` after releasing.
+* An ability may release itself or spawn/cancel other instances inside `Execute`, even when called from `ExecuteAll`.
+* Exactly one ability class may match a name: `{Name}Ability` deriving from `BaseAbility<{Name}Data>`.
+  Unrelated classes with the same name are ignored; duplicate ability classes are reported as an error.
 
 ## Using with AI assistants (Claude Skill)
 

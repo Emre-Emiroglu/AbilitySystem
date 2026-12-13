@@ -19,11 +19,16 @@ Package: `com.emreemiroglu.abilitysystem` · Assemblies: `AbilitySystem.Runtime`
 
 Subclass it (`sealed class {Name}Data : AbilityData`) and add your own serialized fields.
 
-### `AbilitySystem.Runtime.Interfaces.IAbilityLogic<in TAbilityData>` where `TAbilityData : AbilityData`
+### `AbilitySystem.Runtime.Interfaces.IAbility`
+Non-generic lifecycle part; the manager calls these directly (no reflection).
 ```csharp
-void Initialize(TAbilityData abilityData);
 void Execute();
 void Cancel();
+```
+
+### `AbilitySystem.Runtime.Interfaces.IAbilityLogic<in TAbilityData>` : `IAbility` where `TAbilityData : AbilityData`
+```csharp
+void Initialize(TAbilityData abilityData);   // + Execute/Cancel from IAbility
 ```
 
 ### `AbilitySystem.Runtime.Abilities.BaseAbility<TAbilityData>` (abstract) : `IAbilityLogic<TAbilityData>`
@@ -35,22 +40,24 @@ void Cancel();
 | `virtual void Cancel()` | Logs `Ability: {AbilityName} Canceled`. |
 
 Implementing `IAbilityLogic<T>` directly (without `BaseAbility`) also works with the
-manager, as long as the class is named `{Name}Ability` and has public
-`Initialize`/`Execute`/`Cancel` methods — but prefer `BaseAbility<T>`.
+manager, as long as the class is named `{Name}Ability`, is non-abstract and has a public
+parameterless constructor — but prefer `BaseAbility<T>`. Extra overloads such as
+`Initialize(int)` are harmless: the manager always calls the interface methods.
 
 ## AbilityManager
 
 `AbilitySystem.Runtime.Managers.AbilityManager` — `static class`, not thread-safe, main thread only.
-Internal state: `DataMap` (name → data), per-name pooled `Stack<object>` and active `HashSet<object>`.
+Internal state: `DataMap` (name → data), per-name pooled `Stack<IAbility>` and active `HashSet<IAbility>`,
+instance → name map (every instance created by `Spawn`), and a per-name ability type cache.
 
 | Method | Behaviour | Edge cases |
 |---|---|---|
-| `void InitializeManager()` | `Resources.LoadAll<AbilityData>("AbilitySystem")`, maps by `AbilityName` (later duplicates overwrite earlier ones), creates empty pools. | Clears all pools/active sets — existing handles become untracked. Duplicate `AbilityName`s: only one asset wins. |
-| `object Spawn(string abilityName)` | Pops a pooled instance or creates one (`Activator.CreateInstance` of type named `abilityName + "Ability"`); invokes `Initialize(data)`; adds to active set. | Returns `null` and logs an error if no data or no class. Type lookup scans all assemblies on every non-pooled spawn (cache-free) — pre-warm by spawning/releasing during loading if hitches matter. |
-| `void Release(object instance)` | Invokes `Cancel()`; removes from active set; pushes to pool. Name derived from the type name minus the `Ability` suffix. | `null` is ignored. Not idempotent: no check that the instance was active, so double release = duplicate in pool. |
-| `void Execute(object instance)` | Invokes `Execute()` via reflection. | `null` ignored. Works on any object with a public `Execute()`; does not check it is active. |
-| `void ExecuteAll(string abilityName)` | `Execute()` on every active instance (iterates the live set). | Unknown name: no-op. Don't modify the same ability's active set during the loop. Order is unspecified (HashSet). |
-| `void CancelAll(string abilityName)` | Snapshot of active instances, then `Release` each (so `Cancel()` + return to pool). | Unknown name: no-op. Safe to call from anywhere except inside that ability's `ExecuteAll` loop. |
+| `void InitializeManager()` | `Resources.LoadAll<AbilityData>("AbilitySystem")`, maps by `AbilityName`, creates empty pools, clears the type cache. | Warns on empty `AbilityName` (skipped) and duplicate `AbilityName` (last one wins). Clears all pools/active sets — existing handles become unknown to the manager. |
+| `object Spawn(string abilityName)` | Pops a pooled instance or creates one (`Activator.CreateInstance`); invokes `IAbilityLogic<T>.Initialize(data)`; adds to active set. | Returns `null` and logs an error if no data, no matching class, or multiple matching classes. The type lookup (assembly scan) happens once per name and is cached. Exceptions thrown by `Initialize` are rethrown unwrapped and the instance goes back to the pool. |
+| `void Release(object instance)` | Removes from active set; invokes `Cancel()`; pushes to pool. | `null` ignored. Unknown object or already-inactive instance: warning, no-op (idempotent — no pool duplicates). If `Cancel()` throws, the instance is still pooled. |
+| `void Execute(object instance)` | Invokes `IAbility.Execute()`. | `null` ignored. Unknown or inactive (released) instance: warning, no-op. |
+| `void ExecuteAll(string abilityName)` | `Execute()` on a snapshot of the active instances. | Unknown name: no-op. Re-entrancy safe: instances released during the loop are skipped, spawned ones are not executed. Order is unspecified. |
+| `void CancelAll(string abilityName)` | Snapshot of active instances, then `Release` each (so `Cancel()` + return to pool). | Unknown name: no-op. Safe to call from anywhere, including inside `Execute`. |
 
 There is no `ExecuteAll()`/`CancelAll()` across all abilities, no query for active count, and
 no typed `Spawn<T>`. If the user needs them, write a thin wrapper in *their* code rather than

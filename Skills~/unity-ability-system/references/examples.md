@@ -107,7 +107,7 @@ public sealed class SpeedBoostAbility : BaseAbility<SpeedBoostData>
     private float _endTime;
     private bool _active;
 
-    public void SetTarget(IMovable target) => _target = target;   // NOT named Initialize
+    public void SetTarget(IMovable target) => _target = target;
     public bool IsFinished => _active && Time.time >= _endTime;
 
     public override void Initialize(SpeedBoostData abilityData)
@@ -137,7 +137,8 @@ public sealed class SpeedBoostAbility : BaseAbility<SpeedBoostData>
 }
 ```
 
-Caller (MonoBehaviour) releases it when finished — outside of any `ExecuteAll` loop:
+Caller (MonoBehaviour) releases it when finished (the ability could also release itself at
+the end of its own `Execute`):
 ```csharp
 if (_boost is SpeedBoostAbility b && b.IsFinished)
 {
@@ -148,8 +149,8 @@ if (_boost is SpeedBoostAbility b && b.IsFinished)
 
 ## 3. Passing a caster / context
 
-`Spawn` only passes the data asset. To give an ability runtime context, expose a setter with
-a name other than `Initialize`/`Execute`/`Cancel`, and call it after `Spawn`:
+`Spawn` only passes the data asset. To give an ability runtime context, expose a property or
+setter method and call it after `Spawn`:
 
 ```csharp
 object handle = AbilityManager.Spawn("Fireball");
