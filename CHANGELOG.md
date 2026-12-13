@@ -1,4 +1,26 @@
-﻿## [1.1.0] - 2026-12-13
+﻿## [1.2.0] - 2026-12-13
+
+### Added
+- **AbilityContext**: caster, target, position, direction and payload for abilities; `Spawn`, `Execute` and `ExecuteAll` overloads that take a context
+- **IContextualAbility**: `BaseAbility` exposes `Context`, `SetContext` and the `OnContextChanged` hook; the context is set before `Initialize` and reset on release
+- **ITickableAbility**: over-time abilities ticked by `AbilityManager.TickAll(deltaTime)` and auto-released when `IsFinished` (`AbilityManager.AutoReleaseFinished`)
+- **AbilityTicker** component that calls `TickAll` every frame (scaled or unscaled time)
+- `AbilityManager.IsActive(instance)` and `AbilityManager.IsInitialized`
+- **AbilityBuildValidator**: pre-build warning and *Tools → AbilitySystem → Validate Abilities* menu for ability classes missing `[Preserve]`
+- `ROADMAP.md` with planned features
+- Play Mode tests for context, `IsActive` and `TickAll`
+
+### Changed
+- Generated ability classes are marked with `[Preserve]`; `IAbility` is marked `[Preserve, RequireImplementors]`
+- `BaseAbility` abilities are initialized without reflection
+- Static manager state is reset on entering Play Mode (safe with domain reload disabled)
+- `Spawn` before `InitializeManager` now logs a clear "not initialized" error
+- Agent skill updated for context, tickable abilities and build safety
+
+### Fixed
+- Ability classes could be stripped from IL2CPP / stripped builds because they are only created through reflection
+
+## [1.1.0] - 2026-12-13
 
 ### Added
 - **Claude Agent Skill** (`Skills~/unity-ability-system`): teaches AI assistants the ability workflow, naming and pooling rules, API and troubleshooting

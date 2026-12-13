@@ -21,8 +21,14 @@ AbilitySystem offers the following capabilities:
 * Spawns, executes and cancels abilities at runtime
 * Built-in pooling system (Spawn/Release) for efficient reuse
 * Support for multiple simultaneous ability instances
-* Execute/Cancel are called through the `IAbility` interface; reflection is only used for type discovery (cached) and `Initialize`
+* `AbilityContext` passes caster, target, aim position/direction and custom payload to abilities
+* `ITickableAbility` for over-time abilities (buffs, channels, damage over time) with automatic release when finished
+* Execute/Cancel/Initialize are called through interfaces; reflection is only used for type discovery (cached)
+* Build-safe: abilities are protected against managed code stripping (IL2CPP) and static state is reset when domain reload is disabled
 * Safe pooling: double `Release`, `Execute` on released instances and spawning/releasing inside `ExecuteAll` are handled without corrupting the pool
+
+### Build Validation
+* Pre-build check and **Tools → AbilitySystem → Validate Abilities** menu warn about ability classes missing `[Preserve]`
 
 ### Fully Testable Architecture
 * Edit Mode tests for class & asset generation
@@ -58,18 +64,22 @@ An example auto-generated ability class:
 
 ```csharp
 using AbilitySystem.Runtime.Data;
+using UnityEngine.Scripting;
 
 namespace AbilitySystem.Runtime.Abilities
 {
+    [Preserve]
     public sealed class FireballAbility : BaseAbility<FireballData>
     {
         public override void Execute()
         {
-            base.Execute(); // Your fireball execute logic here
+            base.Execute(); // Your fireball execute logic here, e.g. Context.Caster, AbilityData.Damage
         }
     }
 }
 ```
+
+> Keep the `[Preserve]` attribute: abilities are created through reflection, so IL2CPP / stripped builds would otherwise remove them.
 
 > The names must match: `FireballAbility` + `FireballData` + an asset in `Resources/AbilitySystem/` whose **Ability Name** is `Fireball`.
 
@@ -85,10 +95,11 @@ AbilityManager.InitializeManager();
 
 #### Spawn an ability instance
 
-Creates a new instance or retrieves one from the pool:
+Creates a new instance or retrieves one from the pool. Optionally pass an `AbilityContext` (set before `Initialize`):
 
 ```csharp
 var ability = AbilityManager.Spawn("Fireball");
+var owned = AbilityManager.Spawn("Fireball", new AbilityContext(caster: gameObject));
 ```
 
 #### Release an ability instance (return to pool)
@@ -100,7 +111,8 @@ AbilityManager.Release(ability);
 #### Execute an ability instance
 
 ```csharp
-AbilityManager.Execute(ability);
+AbilityManager.Execute(ability);                                          // keeps the current context
+AbilityManager.Execute(ability, new AbilityContext(gameObject, enemy));   // updates the context first
 ```
 
 #### Execute all active abilities of a type
@@ -116,6 +128,41 @@ AbilityManager.ExecuteAll("Fireball");
 AbilityManager.CancelAll("Fireball");
 ```
 
+#### Ability context
+
+`AbilityContext` carries `Caster`, `Target`, `Position`, `Direction` and an optional `Payload`.
+Inside an ability, read it from `Context` (e.g. `Context.Caster`, `Context.HasTarget`) and override
+`OnContextChanged()` to react to changes. The context is reset when the ability is released.
+
+```csharp
+var context = new AbilityContext(caster: gameObject).WithAim(muzzle.position, muzzle.forward);
+AbilityManager.ExecuteAll("Fireball", context);
+```
+
+#### Over-time abilities (ITickableAbility)
+
+Implement `ITickableAbility` and add **one** `AbilityTicker` component to a persistent object
+(or call `AbilityManager.TickAll(Time.deltaTime)` yourself). Finished abilities are released automatically
+(`AbilityManager.AutoReleaseFinished`, default `true`).
+
+```csharp
+[Preserve]
+public sealed class SpeedBoostAbility : BaseAbility<SpeedBoostData>, ITickableAbility
+{
+    private float _remaining;
+    private bool _executed;
+
+    public bool IsFinished => _executed && _remaining <= 0f;
+
+    public override void Initialize(SpeedBoostData data) { base.Initialize(data); _remaining = 0f; _executed = false; }
+    public override void Execute() { base.Execute(); _remaining = AbilityData.Duration; _executed = true; /* apply */ }
+    public void Tick(float deltaTime) => _remaining -= deltaTime;
+    public override void Cancel() { base.Cancel(); /* revert */ }
+}
+```
+
+Use `AbilityManager.IsActive(handle)` to check whether a handle has been released (manually, by `CancelAll` or automatically).
+
 #### Pooling rules
 
 * `Spawn` calls `Initialize` again on reused instances — reset per-use state there.
@@ -124,6 +171,15 @@ AbilityManager.CancelAll("Fireball");
 * An ability may release itself or spawn/cancel other instances inside `Execute`, even when called from `ExecuteAll`.
 * Exactly one ability class may match a name: `{Name}Ability` deriving from `BaseAbility<{Name}Data>`.
   Unrelated classes with the same name are ignored; duplicate ability classes are reported as an error.
+
+## Upgrading to 1.2.0
+
+* Add `[Preserve]` (`using UnityEngine.Scripting;`) to your existing ability classes. Run **Tools → AbilitySystem → Validate Abilities** to list the ones missing it.
+* Nothing else is required; all 1.1.0 APIs keep working.
+
+## Roadmap
+
+Planned features for upcoming versions are listed in [ROADMAP.md](ROADMAP.md).
 
 ## Using with AI assistants (Claude Skill)
 

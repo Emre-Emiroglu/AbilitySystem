@@ -1,6 +1,6 @@
 ---
 name: unity-ability-system
-description: Create, implement and run abilities in a Unity project that uses the AbilitySystem package (com.emreemiroglu.abilitysystem). Use whenever the user wants to add a new ability/skill/spell (e.g. "add a Fireball ability", "make a dash skill"), write or change ability logic, add data fields to an ability, spawn/execute/cancel/pool abilities at runtime with AbilityManager, debug "No AbilityData found" / "No Ability class found" errors, or write tests for abilities. Also use when the code references BaseAbility<T>, AbilityData, IAbilityLogic or AbilityManager.
+description: Create, implement and run abilities in a Unity project that uses the AbilitySystem package (com.emreemiroglu.abilitysystem). Use whenever the user wants to add a new ability/skill/spell (e.g. "add a Fireball ability", "make a dash skill"), write or change ability logic, add data fields to an ability, spawn/execute/cancel/pool abilities at runtime with AbilityManager, pass a caster/target (AbilityContext), make timed/over-time abilities (ITickableAbility, buffs, channels, DoT), fix abilities missing in IL2CPP builds, debug "No AbilityData found" / "No Ability class found" errors, or write tests for abilities. Also use when the code references BaseAbility<T>, AbilityData, IAbilityLogic, AbilityContext, ITickableAbility, AbilityTicker or AbilityManager.
 ---
 
 # Unity AbilitySystem
@@ -33,10 +33,15 @@ number-one source of bugs.
    `AbilityManager` call. Assets added after that are not seen until it is called again
    (calling it again clears all pools).
 4. **Ability classes are plain C# objects, not MonoBehaviours.** They must have a public
-   parameterless constructor (created with `Activator.CreateInstance`). For scene access,
-   put references in the data asset (prefabs, etc.) or pass context through your own
-   static/service layer.
-5. **Always call `base.Initialize(abilityData)`** in an `Initialize` override — it is what
+   parameterless constructor (created with `Activator.CreateInstance`). Get scene objects
+   through the ability's `Context` (caster, target, aim — see below) or from references in
+   the data asset (prefabs, etc.). Need per-frame work? Implement `ITickableAbility`.
+5. **Mark every ability class with `[Preserve]`** (`using UnityEngine.Scripting;`). Abilities are
+   only created via reflection, so IL2CPP/stripped builds can remove unmarked classes
+   (`No Ability class found` only in builds). The generator/templates add it; when editing an
+   older ability, add it. **Tools → AbilitySystem → Validate Abilities** lists missing ones,
+   and the same check runs as a warning before every build.
+6. **Always call `base.Initialize(abilityData)`** in an `Initialize` override — it is what
    sets the protected `AbilityData` field. Calling `base.Execute()` / `base.Cancel()` is
    optional (they only `Debug.Log`), but keep them unless the user wants quieter logs;
    PlayMode tests assert on those log lines.
@@ -89,26 +94,70 @@ Always end by telling the user which manual Unity step (if any) is still require
 using AbilitySystem.Runtime.Abilities;
 using AbilitySystem.Runtime.Managers;
 
-AbilityManager.InitializeManager();                 // once, e.g. in a bootstrap/GameManager Awake
+using AbilitySystem.Runtime.Data;          // AbilityContext
 
-object handle = AbilityManager.Spawn("Fireball");   // new instance or from pool; calls Initialize(data)
-AbilityManager.Execute(handle);                     // calls Execute()
-AbilityManager.Release(handle);                     // calls Cancel(), returns it to the pool
+AbilityManager.InitializeManager();         // once, e.g. in a bootstrap/GameManager Awake
 
-AbilityManager.ExecuteAll("Fireball");              // Execute() on every active Fireball instance
-AbilityManager.CancelAll("Fireball");               // Release() every active Fireball instance
+var ctx = new AbilityContext(caster: gameObject);           // all parameters optional
+object handle = AbilityManager.Spawn("Fireball", ctx);      // pooled or new; SetContext(ctx) then Initialize(data)
+AbilityManager.Execute(handle);                             // Execute() with the current context
+AbilityManager.Execute(handle, ctx.WithTarget(enemy));      // update context, then Execute()
+if (AbilityManager.IsActive(handle))                        // false once released (manually, CancelAll or auto)
+    AbilityManager.Release(handle);                         // Cancel(), context reset, back to pool
+
+AbilityManager.ExecuteAll("Fireball");                      // every active Fireball (overload with context too)
+AbilityManager.CancelAll("Fireball");                       // Release() every active Fireball
 
 if (handle is FireballAbility fireball) { /* typed access to your own public members */ }
 ```
+
+### Context (caster, target, aim)
+
+`AbilityContext` is a readonly struct: `Caster`, `Target` (GameObjects), `Position`,
+`Direction` (Vector3), `Payload` (any object), `HasCaster`/`HasTarget` (false if unset *or
+destroyed*), and `WithTarget(...)` / `WithAim(pos, dir)` copies. Inside an ability read
+`Context` (from `BaseAbility`); override `protected virtual void OnContextChanged()` to react.
+The context is set **before** `Initialize` on `Spawn`, replaced by `Execute`/`ExecuteAll` calls
+that pass one, kept by calls that don't, and reset to `AbilityContext.None` on release.
+Prefer the context over custom setter properties for "who/what/where".
+
+### Over-time abilities (`ITickableAbility`)
+
+```csharp
+[Preserve]
+public sealed class BurnAbility : BaseAbility<BurnData>, ITickableAbility
+{
+    private float _remaining;
+    public bool IsFinished => _remaining <= 0f;
+
+    public override void Initialize(BurnData data) { base.Initialize(data); _remaining = 0f; }
+    public override void Execute() { base.Execute(); _remaining = AbilityData.Duration; }
+    public void Tick(float deltaTime) { /* damage Context.Target */ _remaining -= deltaTime; }
+}
+```
+
+- Ticks come from `AbilityManager.TickAll(deltaTime)`. Easiest: add **one** `AbilityTicker`
+  component (Add Component → AbilitySystem → Ability Ticker, optional unscaled time) to a
+  persistent bootstrap object. More than one ticker = multiple ticks per frame. Or call
+  `TickAll` yourself from your own update loop — never both.
+- After each tick, instances with `IsFinished == true` are **released automatically**
+  (`Cancel()` runs; handle becomes inactive). Make sure `IsFinished` is false right after
+  `Initialize` unless you want it released on the next tick — the example starts the timer
+  in `Execute`, so a spawned-but-not-executed burn is finished and gets auto-released;
+  start it in `Initialize` if the ability should run as soon as it is spawned.
+  `AbilityManager.AutoReleaseFinished = false` disables auto-release globally.
+- Callers holding a handle to a tickable ability must check `AbilityManager.IsActive(handle)`
+  before using it again.
+- Only active instances are ticked. `TickAll` is ignored (warning) if called from inside a tick.
 
 Full API semantics and edge cases: `references/api.md`.
 
 ## Pooling lifecycle — design abilities for reuse
 
 ```
-Spawn ──► Initialize(data) ──► [active] ──► Execute() (0..n times)
-                                   │
-                    Release / CancelAll ──► Cancel() ──► [pooled] ──► next Spawn reuses it
+Spawn ──► SetContext(ctx) ──► Initialize(data) ──► [active] ──► Execute() / Tick() (0..n times)
+                                                       │
+        Release / CancelAll / auto-release (finished) ──► Cancel() ──► context reset ──► [pooled]
 ```
 
 - A pooled instance **keeps its field values**. `Initialize` runs again on every `Spawn`,
@@ -129,8 +178,14 @@ Spawn ──► Initialize(data) ──► [active] ──► Execute() (0..n ti
 
 | Log / symptom | Cause → fix |
 |---|---|
+| `AbilityManager is not initialized` | `InitializeManager()` was not called this Play session (state is reset on every Play, even with domain reload disabled). |
 | `No AbilityData found for X` | `InitializeManager()` not called, asset not under `Resources/AbilitySystem/`, or asset's `AbilityName` ≠ `X` (check spelling/case). |
-| `No Ability class found for X` | No class named exactly `XAbility`, or project has compile errors. |
+| `No Ability class found for X` | No class named exactly `XAbility`, or project has compile errors. **Only in builds:** the class was stripped — add `[Preserve]` (rule 5). |
+| `missing [UnityEngine.Scripting.Preserve]` (before build) | Add `[Preserve]` to the listed ability classes. |
+| `does not implement IContextualAbility; context ignored` | Ability implements `IAbilityLogic<T>` directly; derive from `BaseAbility<T>` to get `Context`. |
+| Tickable ability never ticks | No `AbilityTicker` in the scene and `TickAll` not called; or the ability doesn't implement `ITickableAbility`. |
+| Tickable ability ticks twice per frame | Two `AbilityTicker`s, or a ticker plus a manual `TickAll`. |
+| Tickable ability disappears right after spawn | `IsFinished` is true after `Initialize`, so it was auto-released on the first tick. |
 | `Found … for X, but it must be …` | A class `XAbility` exists but is abstract, has no public parameterless constructor, or doesn't derive `BaseAbility<XData>`. |
 | `Multiple Ability classes match X` | Two ability classes named `XAbility` for the same data (different namespaces); rename/remove one. |
 | `Duplicate AbilityName 'X'` | Two assets share the same `AbilityName`; only one is used. |

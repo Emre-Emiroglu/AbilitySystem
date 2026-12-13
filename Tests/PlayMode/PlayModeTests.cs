@@ -1,5 +1,6 @@
 ﻿using System.Text.RegularExpressions;
 using AbilitySystem.Runtime.Data;
+using AbilitySystem.Runtime.Interfaces;
 using AbilitySystem.Runtime.Managers;
 using NUnit.Framework;
 using UnityEngine;
@@ -113,6 +114,59 @@ namespace AbilitySystem.Tests.PlayMode
             LogAssert.Expect(LogType.Warning, new Regex("inactive"));
 
             AbilityManager.Release(instance);
+        }
+        [Test]
+        public void Spawn_WithContext_SetsContext_AndReleaseResetsIt()
+        {
+            GameObject caster = new("Caster");
+
+            object instance = AbilityManager.Spawn(TestAbility, new AbilityContext(caster: caster));
+
+            Assert.AreSame(caster, ((IContextualAbility)instance).Context.Caster);
+
+            AbilityManager.Release(instance);
+
+            Assert.IsNull(((IContextualAbility)instance).Context.Caster, "Context must be reset on release.");
+
+            Object.DestroyImmediate(caster);
+        }
+        [Test]
+        public void Execute_WithContext_UpdatesContext()
+        {
+            GameObject target = new("Target");
+
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            LogAssert.Expect(LogType.Log, $"Ability: {TestAbility} Executed");
+
+            AbilityManager.Execute(instance, new AbilityContext(target: target));
+
+            Assert.AreSame(target, ((IContextualAbility)instance).Context.Target);
+
+            Object.DestroyImmediate(target);
+        }
+        [Test]
+        public void IsActive_TracksSpawnAndRelease()
+        {
+            Assert.IsTrue(AbilityManager.IsInitialized);
+
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            Assert.IsTrue(AbilityManager.IsActive(instance));
+
+            AbilityManager.Release(instance);
+
+            Assert.IsFalse(AbilityManager.IsActive(instance));
+            Assert.IsFalse(AbilityManager.IsActive(null));
+        }
+        [Test]
+        public void TickAll_WithoutTickableAbilities_DoesNothing()
+        {
+            object instance = AbilityManager.Spawn(TestAbility);
+
+            AbilityManager.TickAll(1f);
+
+            Assert.IsTrue(AbilityManager.IsActive(instance), "Non-tickable abilities must not be released by TickAll.");
         }
         #endregion
     }

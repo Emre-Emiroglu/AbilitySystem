@@ -1,7 +1,9 @@
 using AbilitySystem.Runtime.Data;
+using UnityEngine.Scripting;
 
 namespace AbilitySystem.Runtime.Abilities
 {
+    [Preserve]
     public sealed class __NAME__Ability : BaseAbility<__NAME__Data>
     {
         public override void Initialize(__NAME__Data abilityData)
