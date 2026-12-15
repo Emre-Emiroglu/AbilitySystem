@@ -1,4 +1,18 @@
-﻿## [1.2.0] - 2026-12-13
+﻿## [1.2.1] - 2026-12-15
+
+### Added
+- N/A
+
+### Changed
+- N/A
+
+### Fixed
+- Assembly definitions and other package assets now have their own GUIDs. In 1.2.0 they reused the GUIDs of another package (Utilities, SkillSystem and DesignPatterns), so installing them in the same project made Unity resolve the GUID references to the wrong assembly (e.g. `error CS0234: The type or namespace name 'Runtime' does not exist in the namespace ...` in the Editor assembly) and log GUID conflicts
+
+### Removed
+- N/A
+
+## [1.2.0] - 2026-12-13
 
 ### Added
 - **AbilityContext**: caster, target, position, direction and payload for abilities; `Spawn`, `Execute` and `ExecuteAll` overloads that take a context
