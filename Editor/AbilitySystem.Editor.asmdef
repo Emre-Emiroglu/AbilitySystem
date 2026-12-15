@@ -2,7 +2,7 @@
     "name": "AbilitySystem.Editor",
     "rootNamespace": "AbilitySystem.Editor",
     "references": [
-        "GUID:041b19db3e061a8428b32b4169b71274"
+        "GUID:fd4d3c611abf4a62b0fd399f65008113"
     ],
     "includePlatforms": [
         "Editor"
